@@ -13,10 +13,13 @@ foreach ($u in 'https://discord.com/api/v9/gateway', 'https://latency.discord.me
 
 "== 3) Ses sunucusu IP'lerine TCP 443 (IP engeli var mi) =="
 $ips = @()
-try { $ips = (& curl.exe -s --max-time 10 --doh-url https://1.1.1.1/dns-query https://latency.discord.media/rtc | ConvertFrom-Json) | select -First 3 } catch {}
-if (-not $ips) { "Sunucu listesi alinamadi (latency.discord.media engelli olabilir)" }
+try { $ips = (& curl.exe -s --max-time 10 https://latency.discord.media/rtc | ConvertFrom-Json) | select -First 4 } catch {}
+if (-not $ips) { "Sunucu listesi alinamadi" }
 foreach ($r in $ips) { "{0,-12} {1,-16} {2}" -f $r.region, $r.ips[0], (Tcp $r.ips[0] 443) }
 
-"== 4) Ses sunucusuna DoH ile HTTPS (DNS atlanirsa geciyor mu) =="
-$o = & curl.exe -s -o NUL -w "%{http_code}" --max-time 10 --doh-url https://1.1.1.1/dns-query https://latency.discord.media/rtc 2>&1
-"latency.discord.media (DoH): " + $(if ($o -eq '000') { "BASARISIZ" } else { "HTTP $o" })
+"== 4) Sifreli DNS saglayicilarina erisim =="
+foreach ($d in @(@('Cloudflare 1.1.1.1', '1.1.1.1'), @('Google 8.8.8.8', '8.8.8.8'), @('Quad9 9.9.9.9', '9.9.9.9'), @('AdGuard 94.140.14.14', '94.140.14.14'))) { "{0,-22} TCP 443: {1}" -f $d[0], (Tcp $d[1] 443) }
+"{0,-22} {1}" -f 'dns.google (DoH)', (Https 'https://dns.google/resolve?name=discord.com&type=A')
+
+"== 5) WARP uc noktasi (VPN calisir mi) =="
+"{0,-22} TCP 443: {1}" -f 'WARP 162.159.192.1', (Tcp '162.159.192.1' 443)
