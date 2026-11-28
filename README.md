@@ -9,6 +9,17 @@ Kaspersky gibi HTTPS tarayan antivirüslerle birlikte çalışacak şekilde yap�
 - **Kaspersky tespiti:** Kaspersky HTTPS'i tarıyorsa hangi adresleri hariç tutman gerektiğini söyler.
 - **Geri alma:** "Kapat" eski DNS ayarına döner (yedek: `%ProgramData%\JuitDns\yedek.json`).
 
+## İki sürüm
+- **`juitdns.exe`** — Türkiye için. DNS: Cloudflare.
+- **`juitdns_yurt.exe`** — Cloudflare'in engellendiği ağlar için (yurt, okul, iş yeri). Sırayla Cloudflare → Quad9 → AdGuard → Google dener, engelli olanı atlar. Test ayrıca Discord ses sunucusunu da dener. Hiçbiri açık değilse [Cloudflare WARP](https://one.one.one.one) önerir.
+
+İkisi aynı yedeği kullanır; hangisiyle açtıysan onunla kapat.
+
+Ağın neyi engellediğini görmek için (ayar değiştirmez):
+```
+irm https://raw.githubusercontent.com/Juits-0/JuitDns/main/discord_teshis.ps1 | iex
+```
+
 ## Kullanım
 1. [Releases](../../releases) sayfasından `JuitDns.zip`'i indir, bir klasöre çıkar.
 2. `juitdns.exe`'yi aç (yönetici izni ister).
