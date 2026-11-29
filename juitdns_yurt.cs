@@ -9,6 +9,16 @@ using System.Net.Sockets;
 using System.Text;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
+using System.Reflection;
+
+[assembly: AssemblyTitle("JuitDns Yurt")]
+[assembly: AssemblyDescription("DNS-over-HTTPS + GoodbyeDPI baslatici. Kaynak: github.com/Juits-0/JuitDns")]
+[assembly: AssemblyCompany("JUIT")]
+[assembly: AssemblyProduct("JuitDns")]
+[assembly: AssemblyCopyright("MIT - JUIT 2026")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
+
 
 class JuitDns
 {
@@ -89,37 +99,52 @@ class JuitDns
     }
 
     // ---------- yardımcılar ----------
-    static string Ps(string script)
+    static string Run(string exe, string args)
     {
         try
         {
-            var psi = new ProcessStartInfo("powershell.exe",
-                "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
-                Convert.ToBase64String(Encoding.Unicode.GetBytes("$ProgressPreference='SilentlyContinue';" + script)));
+            var psi = new ProcessStartInfo(exe, args);
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             psi.RedirectStandardOutput = true;
             psi.RedirectStandardError = true;
-            psi.RedirectStandardInput = true; // girdi açık kalırsa powershell çıkmadan bekler
+            psi.RedirectStandardInput = true;
             using (var p = Process.Start(psi))
             {
                 p.StandardInput.Close();
                 var err = p.StandardError.ReadToEndAsync();
                 string o = p.StandardOutput.ReadToEnd();
-                if (!p.WaitForExit(60000)) { try { p.Kill(); } catch { } return "PS zaman aşımı"; }
+                if (!p.WaitForExit(30000)) { try { p.Kill(); } catch { } return "zaman aşımı"; }
                 return (o + err.Result).Trim();
             }
         }
-        catch (Exception ex) { return "PS hata: " + ex.Message; }
+        catch (Exception ex) { return "hata: " + ex.Message; }
     }
 
-    static void Run(string exe, string args)
+    // Bağdaştırıcının DNS sunucularını netsh ile yazar (IPv4 ve IPv6 ayrı)
+    static void DnsYaz(string ad, List<string> adresler)
     {
-        var psi = new ProcessStartInfo(exe, args);
-        psi.UseShellExecute = false;
-        psi.CreateNoWindow = true;
-        psi.RedirectStandardOutput = true;
-        using (var p = Process.Start(psi)) { p.StandardOutput.ReadToEnd(); p.WaitForExit(); }
+        var v4 = new List<string>(); var v6 = new List<string>();
+        foreach (string x in adresler) { if (x.Contains(":")) v6.Add(x); else v4.Add(x); }
+        AileYaz("ipv4", ad, v4);
+        AileYaz("ipv6", ad, v6);
+    }
+
+    static void AileYaz(string aile, string ad, List<string> l)
+    {
+        string n = "interface " + aile + " ";
+        if (l.Count == 0) { Run("netsh", n + "set dnsservers name=\"" + ad + "\" source=dhcp"); return; }
+        Run("netsh", n + "set dnsservers name=\"" + ad + "\" source=static address=" + l[0] + " register=primary validate=no");
+        for (int i = 1; i < l.Count; i++)
+            Run("netsh", n + "add dnsservers name=\"" + ad + "\" address=" + l[i] + " index=" + (i + 1) + " validate=no");
+    }
+
+    // Windows'un şifreli DNS (DoH) tablosu: yoksa ekle, varsa güncelle
+    static void DohYaz(string ip, string sablon, bool ac)
+    {
+        string a = "server=" + ip + " dohtemplate=" + sablon + " autoupgrade=" + (ac ? "yes" : "no") + " udpfallback=no";
+        Run("netsh", "dns add encryption " + a);
+        Run("netsh", "dns set encryption " + a);
     }
 
     class Adapter
@@ -257,22 +282,14 @@ class JuitDns
         }
 
         var all = new List<string>(V4); all.AddRange(V6);
-        string addrList = "'" + string.Join("','", all.ToArray()) + "'";
         foreach (var a in adapters)
         {
             Console.WriteLine("DNS ayarlanıyor: " + a.Name);
-            Ps("Set-DnsClientServerAddress -InterfaceIndex " + a.Index + " -ServerAddresses (" + addrList + ")");
+            DnsYaz(a.Name, all);
         }
 
         // DoH şablonları
-        var sb = new StringBuilder();
-        foreach (string ip in all)
-            sb.Append("try{Add-DnsClientDohServerAddress -ServerAddress '" + ip + "' -DohTemplate '" + Template +
-                "' -AutoUpgrade $true -AllowFallbackToUdp $false -ErrorAction Stop}catch{" +
-                "Set-DnsClientDohServerAddress -ServerAddress '" + ip + "' -DohTemplate '" + Template +
-                "' -AutoUpgrade $true -AllowFallbackToUdp $false -ErrorAction SilentlyContinue};");
-        string pr = Ps(sb.ToString());
-        if (pr.Length > 0) Console.WriteLine("DoH (PowerShell): " + pr);
+        foreach (string ip in all) DohYaz(ip, Template, true);
 
         // bağdaştırıcı bazlı DoH kaydı
         foreach (var a in adapters)
@@ -339,7 +356,7 @@ class JuitDns
                     else
                     {
                         Console.WriteLine("DNS geri yükleniyor: " + a.Name);
-                        Ps("Set-DnsClientServerAddress -InterfaceIndex " + a.Index + " -ServerAddresses ('" + string.Join("','", dns.ToArray()) + "')");
+                        DnsYaz(a.Name, dns);
                     }
                     done.Add(a.Guid);
                 }
@@ -363,12 +380,12 @@ class JuitDns
             }
             catch (Exception ex) { Console.WriteLine("Kayıt silinemedi: " + ex.Message); }
         }
-        var all = new List<string>();
-        foreach (var s in Saglayicilar) { all.AddRange(s.V4); all.AddRange(s.V6); }
-        var sb = new StringBuilder();
         // Windows bu adresleri hazır tanır; silme, varsayılana (otomatik yükseltme kapalı) döndür
-        foreach (string ip in all) sb.Append("Set-DnsClientDohServerAddress -ServerAddress '" + ip + "' -AutoUpgrade $false -AllowFallbackToUdp $false -ErrorAction SilentlyContinue;");
-        Ps(sb.ToString());
+        foreach (var s in Saglayicilar)
+        {
+            foreach (string ip in s.V4) DohYaz(ip, s.Template, false);
+            foreach (string ip in s.V6) DohYaz(ip, s.Template, false);
+        }
         Run("ipconfig", "/flushdns");
         Console.WriteLine("DNS eski haline döndürüldü, DoH kayıtları silindi.");
     }
@@ -376,7 +393,7 @@ class JuitDns
     static void Reset(Adapter a)
     {
         Console.WriteLine("DNS DHCP'ye döndürülüyor: " + a.Name);
-        Ps("Set-DnsClientServerAddress -InterfaceIndex " + a.Index + " -ResetServerAddresses");
+        DnsYaz(a.Name, new List<string>());
     }
 
     // ---------- Test ----------
