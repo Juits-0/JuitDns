@@ -11,17 +11,26 @@ using System.Web.Script.Serialization;
 using Microsoft.Win32;
 using System.Reflection;
 
+#if KASPERSKY
+[assembly: AssemblyTitle("Kaspersky JuitDns")]
+#else
 [assembly: AssemblyTitle("JuitDns")]
+#endif
 [assembly: AssemblyDescription("DNS-over-HTTPS + GoodbyeDPI baslatici. Kaynak: github.com/Juits-0/JuitDns")]
 [assembly: AssemblyCompany("JUIT")]
 [assembly: AssemblyProduct("JuitDns")]
 [assembly: AssemblyCopyright("MIT - JUIT 2026")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 
 class JuitDns
 {
+#if KASPERSKY
+    const bool KaspSurum = true; const string Ad = "Kaspersky JuitDns";
+#else
+    const bool KaspSurum = false; const string Ad = "JuitDns";
+#endif
     static readonly string[] V4 = { "1.1.1.1", "1.0.0.1" };
     static readonly string[] V6 = { "2606:4700:4700::1111", "2606:4700:4700::1001" };
     const string Template = "https://cloudflare-dns.com/dns-query";
@@ -46,7 +55,7 @@ class JuitDns
         while (true)
         {
             Console.WriteLine();
-            Console.WriteLine("=== JuitDns ===");
+            Console.WriteLine("=== " + Ad + " ===");
             Durum();
             Console.WriteLine();
             Console.WriteLine("1) Aç   2) Kapat   3) Test   4) Çıkış");
@@ -197,10 +206,25 @@ class JuitDns
 
     static void Durum()
     {
-        Console.WriteLine("DoH: " + (DohAcik() ? "AÇIK" : "KAPALI"));
-        Console.WriteLine("GoodbyeDPI: " + (DpiCalisiyor() ? "ÇALIŞIYOR" : "ÇALIŞMIYOR"));
+        Console.WriteLine("Şifreli DNS: " + (DohAcik() ? "AÇIK" : "KAPALI"));
+        Console.WriteLine("DNS koruması: " + (DpiCalisiyor() ? "ÇALIŞIYOR" : "ÇALIŞMIYOR"));
         Console.WriteLine("Kaspersky HTTPS taraması: " + (Kaspersky() ? "VAR" : "yok"));
     }
+
+    // Windows'un sistem DoH'u yalnız Windows 11'de (derleme 22000+) var
+    static int Derleme()
+    {
+        try
+        {
+            using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                return int.Parse((string)k.GetValue("CurrentBuildNumber"));
+        }
+        catch { return 0; }
+    }
+    static bool DohDestek() { return Derleme() >= 22000; }
+
+    const string DpiTemel = "-5 --set-ttl 5";
+    const string DpiDnsYon = " --dns-addr 77.88.8.8 --dns-port 1253 --dnsv6-addr 2a02:6b8::feed:0ff --dnsv6-port 1253";
 
     static string DpiYolu()
     {
@@ -260,20 +284,32 @@ class JuitDns
 
         DpiKapat();
         string dpi = DpiYolu();
-        if (dpi == null) Console.WriteLine("goodbyedpi.exe bulunamadı, DPI atlandı.");
+        // Kaspersky yoksa GoodbyeDPI'ın kendi DNS yönlendirmesi de açılır (Windows 10'da DoH olmadığı için şart)
+        string dpiArg = KaspSurum ? DpiTemel : DpiTemel + DpiDnsYon;
+        if (dpi == null) Console.WriteLine("x86_64 klasörü eksik, DNS koruması başlatılamadı. Zip'i klasöre çıkardın mı? Antivirüs (Defender) silmiş olabilir, karantinaya bak.");
         else
         {
-            var psi = new ProcessStartInfo(dpi, "-5 --set-ttl 5");
+            var psi = new ProcessStartInfo(dpi, dpiArg);
             psi.WorkingDirectory = Path.GetDirectoryName(dpi);
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             psi.WindowStyle = ProcessWindowStyle.Hidden;
             Process.Start(psi);
             System.Threading.Thread.Sleep(1500);
-            Console.WriteLine("GoodbyeDPI: " + (DpiCalisiyor() ? "başlatıldı" : "BAŞLATILAMADI"));
+            Console.WriteLine(DpiCalisiyor() ? "DNS çalışıyor." : "DNS koruması BAŞLATILAMADI (antivirüs engellemiş olabilir).");
         }
-        Console.WriteLine("DNS + DoH açıldı.");
-        if (kasp)
+        if (KaspSurum && !DohDestek()) Console.WriteLine("Windows 10: şifreli DNS yok.");
+        if (KaspSurum && !DohDestek())
+        {
+            Console.WriteLine();
+            Console.WriteLine("UYARI: Kaspersky sürümü Windows 11 ister. Windows 10'da Kaspersky'yi kapatıp juitdns.exe kullan.");
+        }
+        if (kasp && !KaspSurum)
+        {
+            Console.WriteLine();
+            Console.WriteLine("Kaspersky algılandı. Çalışmazsa kasperskyjuitdns.exe kullan.");
+        }
+        if (kasp && KaspSurum)
         {
             Console.WriteLine();
             Console.WriteLine("Kaspersky HTTPS'i tarıyor. Kaspersky → Ayarlar → Ağ ayarları → Şifreli bağlantıları tarama → Hariç tutulanlar'a şunları ekle: discord.com, discord.gg, discordapp.com, discordapp.net, discord.media");
@@ -294,7 +330,7 @@ class JuitDns
     static void Kapat()
     {
         DpiKapat();
-        Console.WriteLine("GoodbyeDPI kapatıldı.");
+        Console.WriteLine("DNS koruması kapatıldı.");
 
         var guids = new List<string>();
         var done = new List<string>();
@@ -343,7 +379,7 @@ class JuitDns
         foreach (string ip in V4) DohYaz(ip, Template, false);
         foreach (string ip in V6) DohYaz(ip, Template, false);
         Run("ipconfig", "/flushdns");
-        Console.WriteLine("DNS eski haline döndürüldü, DoH kayıtları silindi.");
+        Console.WriteLine("DNS eski haline döndürüldü.");
     }
 
     static void Reset(Adapter a)
@@ -355,29 +391,40 @@ class JuitDns
     // ---------- Test ----------
     static void Test()
     {
+        Console.WriteLine("Windows derleme: " + Derleme() + (DohDestek() ? " (Windows 11)" : " (Windows 10)"));
+        Durum();
+        Console.WriteLine(Ad + " 1.3");
+        ServicePointManager.SecurityProtocol = (SecurityProtocolType)(3072 | 768 | 192);
+        Adres("https://discord.com/api/v9/gateway");
+        Adres("https://gateway.discord.gg/");
+        Adres("https://cdn.discordapp.com/");
+    }
+
+    static void Adres(string url)
+    {
+        string host = new Uri(url).Host;
         try
         {
-            var ips = Dns.GetHostAddresses("discord.com");
+            var ips = Dns.GetHostAddresses(host);
             foreach (var ip in ips)
-                if (ip.ToString() == "195.175.254.2") { Console.WriteLine("Discord: KAPALI (DNS engelli, 195.175.254.2 döndü)"); return; }
-            Console.WriteLine("DNS çözümü: " + ips[0]);
+                if (ip.ToString() == "195.175.254.2") { Console.WriteLine(host + ": KAPALI (DNS engelli, 195.175.254.2 döndü)"); return; }
+            Console.Write(host + " [" + ips[0] + "]: ");
         }
-        catch (Exception ex) { Console.WriteLine("Discord: KAPALI (DNS çözülemedi: " + ex.Message + ")"); return; }
+        catch (Exception ex) { Console.WriteLine(host + ": KAPALI (DNS çözülemedi: " + ex.Message + ")"); return; }
 
         try
         {
-            ServicePointManager.SecurityProtocol = (SecurityProtocolType)(3072 | 768 | 192);
-            var req = (HttpWebRequest)WebRequest.Create("https://discord.com/api/v9/gateway");
+            var req = (HttpWebRequest)WebRequest.Create(url);
             req.Timeout = 8000; req.ReadWriteTimeout = 8000; req.UserAgent = "JuitDns";
             using (var r = (HttpWebResponse)req.GetResponse())
-                Console.WriteLine("Discord: AÇIK (HTTP " + (int)r.StatusCode + ")");
+                Console.WriteLine("AÇIK (HTTP " + (int)r.StatusCode + ")");
         }
         catch (WebException ex)
         {
             var hr = ex.Response as HttpWebResponse;
-            if (hr != null) Console.WriteLine("Discord: AÇIK (HTTP " + (int)hr.StatusCode + ")");
-            else Console.WriteLine("Discord: KAPALI (" + ex.Status + ": " + ex.Message + ")");
+            if (hr != null) Console.WriteLine("AÇIK (HTTP " + (int)hr.StatusCode + ")");
+            else Console.WriteLine("KAPALI (" + ex.Status + ": " + ex.Message + ")");
         }
-        catch (Exception ex) { Console.WriteLine("Discord: KAPALI (" + ex.Message + ")"); }
+        catch (Exception ex) { Console.WriteLine("KAPALI (" + ex.Message + ")"); }
     }
 }
